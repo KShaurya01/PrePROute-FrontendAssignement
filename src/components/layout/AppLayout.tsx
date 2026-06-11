@@ -12,15 +12,25 @@ export function AppLayout() {
   const isPreviewPage = /\/tests\/[^/]+\/preview/.test(location.pathname)
   const isCollapsedLayout = isQuestionsPage || isPreviewPage
   const draftQuestions = useTestStore((s) => s.draftQuestions)
+  const sidebarQuestionTotal = useTestStore((s) => s.sidebarQuestionTotal)
+  const activeQuestionIndex = useTestStore((s) => s.activeQuestionIndex)
+  const selectQuestion = useTestStore((s) => s.selectQuestion)
 
   if (isCollapsedLayout) {
+    const showQuestions = isQuestionsPage || isPreviewPage
+    const totalQuestions = isPreviewPage
+      ? sidebarQuestionTotal
+      : Math.max(draftQuestions.length, activeQuestionIndex + 1, 1)
+    const completedCount = draftQuestions.length
+
     return (
       <div className="flex min-h-screen bg-white min-w-0">
         <CollapsedSidebar
-          showQuestions={isQuestionsPage}
-          totalQuestions={draftQuestions.length || 50}
-          currentIndex={Math.max(0, draftQuestions.length - 1)}
-          completedCount={draftQuestions.length}
+          showQuestions={showQuestions}
+          totalQuestions={totalQuestions}
+          currentIndex={isPreviewPage ? -1 : activeQuestionIndex}
+          completedCount={completedCount}
+          onSelectQuestion={(index) => selectQuestion?.(index)}
         />
         <div className="flex-1 flex flex-col min-w-0 w-full">
           <TopNav onMenuClick={() => setMenuOpen(true)} />

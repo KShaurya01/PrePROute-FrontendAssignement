@@ -28,10 +28,11 @@ Copy `.env.example` to `.env` and adjust as needed:
 
 | Variable | Description |
 | --- | --- |
-| `VITE_API_BASE_URL` | Full API URL used in production builds |
-| `VITE_API_PROXY_TARGET` | Backend origin used by the Vite dev proxy |
+| `VITE_API_PROXY_TARGET` | Backend origin used by the Vite dev proxy (and Netlify API proxy in `netlify.toml`) |
 | `VITE_DEMO_USER_ID` | Demo login user shown in the Application Guide |
 | `VITE_DEMO_PASSWORD` | Demo login password shown in the Application Guide |
+
+The app always calls `/api` in the browser. Vite proxies it locally; Netlify proxies it in production to avoid CORS.
 
 ## Application Flow
 
@@ -61,7 +62,7 @@ React 19 + TypeScript + Vite was chosen for fast development, type safety, and a
 
 ### API & environment
 
-Axios is used with a single `apiClient` and interceptors for JWT attachment and 401 handling. In development, requests go to `/api` and Vite proxies to the staging backend to avoid CORS. In production, the client uses `VITE_API_BASE_URL` from `.env`. Config is centralized in `src/config/env.ts` so URLs and demo credentials are not hardcoded.
+Axios is used with a single `apiClient` and interceptors for JWT attachment and 401 handling. All requests go to `/api` on the same origin; Vite proxies to the backend in dev and Netlify proxies in production to avoid CORS. Config is centralized in `src/config/env.ts`.
 
 ### State management
 

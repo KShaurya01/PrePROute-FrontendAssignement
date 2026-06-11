@@ -3,6 +3,7 @@ import type {
   ApiResponse,
   CreateTestPayload,
   LoginResponse,
+  BulkQuestionPayload,
   Question,
   Subject,
   SubTopic,
@@ -30,14 +31,22 @@ export const testsApi = {
   getById: (id: string) => apiClient.get<ApiResponse<Test>>(`/tests/${id}`),
   create: (payload: CreateTestPayload) =>
     apiClient.post<ApiResponse<Test>>('/tests', payload),
-  update: (id: string, payload: Partial<CreateTestPayload> & { questions?: string[]; status?: string | null }) =>
+  update: (
+    id: string,
+    payload: Partial<CreateTestPayload> & {
+      questions?: string[]
+      status?: string | null
+      expiry_date?: string
+      scheduled_date?: string
+    },
+  ) =>
     apiClient.put<ApiResponse<Test>>(`/tests/${id}`, payload),
   delete: (id: string) => apiClient.delete<ApiResponse<null>>(`/tests/${id}`),
   publish: (id: string) => apiClient.put<ApiResponse<Test>>(`/tests/${id}`, { status: 'live' }),
 }
 
 export const questionsApi = {
-  bulkCreate: (questions: Question[]) =>
+  bulkCreate: (questions: BulkQuestionPayload[]) =>
     apiClient.post<ApiResponse<Question[]>>('/questions/bulk', { questions }),
   fetchBulk: (questionIds: string[]) =>
     apiClient.post<ApiResponse<Question[]>>('/questions/fetchBulk', { question_ids: questionIds }),

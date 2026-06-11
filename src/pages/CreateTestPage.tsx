@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -13,6 +13,13 @@ import { PageContent, PageSection } from '../components/layout/PageSection'
 import { TestTypeTabs } from '../components/ui/TestTypeTabs'
 import { Toggle } from '../components/ui/Toggle'
 import { useTestStore } from '../store/testStore'
+import {
+  defaultTestFormValues,
+  mapSubTopicIds,
+  mapTopicIds,
+  resolveSubjectId,
+  testToFormValues,
+} from '../utils/testForm'
 
 const testSchema = z.object({
   name: z.string().min(1, 'Test name is required'),
@@ -38,19 +45,47 @@ const DIFFICULTIES: { value: TestDifficulty; label: string }[] = [
   { value: 'hard', label: 'Difficult' },
 ]
 
+function NumberInput({
+  label,
+  value,
+  onChange,
+  error,
+  placeholder,
+}: {
+  label: string
+  value: number | undefined
+  onChange: (value: number) => void
+  error?: string
+  placeholder?: string
+}) {
+  return (
+    <Input
+      label={label}
+      type="number"
+      placeholder={placeholder}
+      error={error}
+      value={Number.isFinite(value) ? value : ''}
+      onChange={(e) => onChange(e.target.value === '' ? 0 : Number(e.target.value))}
+    />
+  )
+}
+
 export function CreateTestPage() {
   const { id } = useParams()
   const isEdit = Boolean(id)
   const navigate = useNavigate()
   const setCurrentTestId = useTestStore((s) => s.setCurrentTestId)
+  const loadedTestIdRef = useRef<string | null>(null)
+  const isHydratingRef = useRef(false)
+  const previousSubjectRef = useRef('')
 
   const [subjects, setSubjects] = useState<Subject[]>([])
   const [topics, setTopics] = useState<Topic[]>([])
   const [subTopics, setSubTopics] = useState<SubTopic[]>([])
   const [loading, setLoading] = useState(false)
+  const [hydrating, setHydrating] = useState(isEdit)
 
   const {
-    register,
     handleSubmit,
     control,
     watch,
@@ -59,16 +94,7 @@ export function CreateTestPage() {
     formState: { errors },
   } = useForm<TestForm>({
     resolver: zodResolver(testSchema),
-    defaultValues: {
-      type: 'chapterwise',
-      correct_marks: 5,
-      wrong_marks: -1,
-      unattempt_marks: 0,
-      difficulty: 'easy',
-      topics: [],
-      sub_topics: [],
-      hidden_from_moderator: false,
-    },
+    defaultValues: defaultTestFormValues,
   })
 
   const selectedSubject = watch('subject')
@@ -81,14 +107,30 @@ export function CreateTestPage() {
   useEffect(() => {
     if (!selectedSubject) {
       setTopics([])
+      setSubTopics([])
+      previousSubjectRef.current = ''
       return
     }
-    subjectsApi.getTopics(selectedSubject).then((res) => setTopics(res.data.data))
-    if (!isEdit) {
+
+    let active = true
+    void subjectsApi.getTopics(selectedSubject).then((res) => {
+      if (active) setTopics(res.data.data)
+    })
+
+    const subjectChanged =
+      Boolean(previousSubjectRef.current) &&
+      previousSubjectRef.current !== selectedSubject
+
+    if (subjectChanged && !isHydratingRef.current) {
       setValue('topics', [])
       setValue('sub_topics', [])
     }
-  }, [selectedSubject, isEdit, setValue])
+
+    previousSubjectRef.current = selectedSubject
+    return () => {
+      active = false
+    }
+  }, [selectedSubject, setValue])
 
   useEffect(() => {
     if (!selectedTopics.length) {
@@ -99,28 +141,57 @@ export function CreateTestPage() {
   }, [selectedTopics])
 
   useEffect(() => {
-    if (isEdit && id) {
-      testsApi.getById(id).then((res) => {
-        const test = res.data.data
-        const subjectMatch = subjects.find((s) => s.name === test.subject)
-        reset({
-          name: test.name,
-          type: test.type,
-          subject: subjectMatch?.id || '',
-          topics: [],
-          sub_topics: [],
-          difficulty: test.difficulty,
-          total_time: test.total_time,
-          correct_marks: test.correct_marks,
-          wrong_marks: test.wrong_marks,
-          unattempt_marks: test.unattempt_marks,
-          total_questions: test.total_questions,
-          total_marks: test.total_marks,
-          hidden_from_moderator: test.hidden_from_moderator ?? false,
-        })
-      })
+    if (!isEdit || !id || subjects.length === 0) return
+    if (loadedTestIdRef.current === id) return
+
+    const loadTestForEdit = async () => {
+      isHydratingRef.current = true
+      setHydrating(true)
+      try {
+        const testRes = await testsApi.getById(id)
+        const test = testRes.data.data
+        const subjectId = resolveSubjectId(test, subjects)
+
+        let topicIds: string[] = []
+        let subTopicIds: string[] = []
+        let loadedTopics: Topic[] = []
+        let loadedSubTopics: SubTopic[] = []
+
+        if (subjectId) {
+          const topicsRes = await subjectsApi.getTopics(subjectId)
+          loadedTopics = topicsRes.data.data
+          setTopics(loadedTopics)
+          topicIds = mapTopicIds(test, loadedTopics)
+
+          if (topicIds.length > 0) {
+            const subTopicsRes = await subjectsApi.getSubTopicsByTopics(topicIds)
+            loadedSubTopics = subTopicsRes.data.data
+            setSubTopics(loadedSubTopics)
+            subTopicIds = mapSubTopicIds(test, loadedSubTopics)
+          }
+        }
+
+        const formValues = testToFormValues(test, subjectId, topicIds, subTopicIds)
+        reset(formValues)
+        setTopics(loadedTopics)
+        setSubTopics(loadedSubTopics)
+        previousSubjectRef.current = subjectId
+        loadedTestIdRef.current = id
+      } catch {
+        alert('Failed to load test details')
+      } finally {
+        isHydratingRef.current = false
+        setHydrating(false)
+      }
     }
+
+    void loadTestForEdit()
   }, [id, isEdit, subjects, reset])
+
+  useEffect(() => {
+    loadedTestIdRef.current = null
+    previousSubjectRef.current = ''
+  }, [id])
 
   const saveTest = async (data: TestForm, asDraft: boolean) => {
     setLoading(true)
@@ -158,6 +229,10 @@ export function CreateTestPage() {
       />
 
       <PageContent>
+        {hydrating && (
+          <div className="py-3 text-sm text-text-subtle">Loading test details...</div>
+        )}
+
         <form className="flex flex-col gap-[50px] max-w-[1152px] w-full">
           <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
             <Controller
@@ -193,11 +268,17 @@ export function CreateTestPage() {
                 />
               )}
             />
-            <Input
-              label="Name of Test"
-              placeholder="Enter name of Test"
-              error={errors.name?.message}
-              {...register('name')}
+            <Controller
+              name="name"
+              control={control}
+              render={({ field }) => (
+                <Input
+                  label="Name of Test"
+                  placeholder="Enter name of Test"
+                  error={errors.name?.message}
+                  {...field}
+                />
+              )}
             />
           </div>
 
@@ -209,7 +290,7 @@ export function CreateTestPage() {
                 <MultiSelect
                   label="Topic"
                   options={topics.map((t) => ({ value: t.id, label: t.name }))}
-                  selected={field.value}
+                  selected={field.value ?? []}
                   onChange={field.onChange}
                   error={errors.topics?.message}
                   disabled={!selectedSubject}
@@ -223,7 +304,7 @@ export function CreateTestPage() {
                 <MultiSelect
                   label="Sub Topic"
                   options={subTopics.map((st) => ({ value: st.id, label: st.name }))}
-                  selected={field.value}
+                  selected={field.value ?? []}
                   onChange={field.onChange}
                   disabled={!selectedTopics.length}
                 />
@@ -232,12 +313,18 @@ export function CreateTestPage() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-[50px]">
-            <Input
-              label="Duration (Minutes)"
-              type="number"
-              placeholder="Enter the time"
-              error={errors.total_time?.message}
-              {...register('total_time', { valueAsNumber: true })}
+            <Controller
+              name="total_time"
+              control={control}
+              render={({ field }) => (
+                <NumberInput
+                  label="Duration (Minutes)"
+                  placeholder="Enter the time"
+                  error={errors.total_time?.message}
+                  value={field.value}
+                  onChange={field.onChange}
+                />
+              )}
             />
             <div className="flex flex-col gap-[15px]">
               <label className="text-base font-medium text-text-medium">Test Difficulty Level</label>
@@ -268,24 +355,54 @@ export function CreateTestPage() {
             <p className="text-base font-medium text-text-medium mb-[30px]">Marking Scheme:</p>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-[50px]">
               <div className="grid grid-cols-3 gap-5">
-                <Input label="Wrong Answer" type="number" {...register('wrong_marks', { valueAsNumber: true })} />
-                <Input label="Unattempted" type="number" {...register('unattempt_marks', { valueAsNumber: true })} />
-                <Input label="Correct Answer" type="number" {...register('correct_marks', { valueAsNumber: true })} />
+                <Controller
+                  name="wrong_marks"
+                  control={control}
+                  render={({ field }) => (
+                    <NumberInput label="Wrong Answer" value={field.value} onChange={field.onChange} />
+                  )}
+                />
+                <Controller
+                  name="unattempt_marks"
+                  control={control}
+                  render={({ field }) => (
+                    <NumberInput label="Unattempted" value={field.value} onChange={field.onChange} />
+                  )}
+                />
+                <Controller
+                  name="correct_marks"
+                  control={control}
+                  render={({ field }) => (
+                    <NumberInput label="Correct Answer" value={field.value} onChange={field.onChange} />
+                  )}
+                />
               </div>
               <div className="grid grid-cols-2 gap-5">
-                <Input
-                  label="No of Questions"
-                  type="number"
-                  placeholder="Ex: 50"
-                  error={errors.total_questions?.message}
-                  {...register('total_questions', { valueAsNumber: true })}
+                <Controller
+                  name="total_questions"
+                  control={control}
+                  render={({ field }) => (
+                    <NumberInput
+                      label="No of Questions"
+                      placeholder="Ex: 50"
+                      error={errors.total_questions?.message}
+                      value={field.value}
+                      onChange={field.onChange}
+                    />
+                  )}
                 />
-                <Input
-                  label="Total Marks"
-                  type="number"
-                  placeholder="Ex: 250 Marks"
-                  error={errors.total_marks?.message}
-                  {...register('total_marks', { valueAsNumber: true })}
+                <Controller
+                  name="total_marks"
+                  control={control}
+                  render={({ field }) => (
+                    <NumberInput
+                      label="Total Marks"
+                      placeholder="Ex: 250 Marks"
+                      error={errors.total_marks?.message}
+                      value={field.value}
+                      onChange={field.onChange}
+                    />
+                  )}
                 />
               </div>
             </div>
@@ -301,10 +418,16 @@ export function CreateTestPage() {
               className="!w-auto !min-w-[140px]"
               onClick={handleSubmit((d) => saveTest(d, true))}
               loading={loading}
+              disabled={hydrating}
             >
               Save as Draft
             </Button>
-            <Button type="button" onClick={handleSubmit((d) => saveTest(d, false))} loading={loading}>
+            <Button
+              type="button"
+              onClick={handleSubmit((d) => saveTest(d, false))}
+              loading={loading}
+              disabled={hydrating}
+            >
               Next
             </Button>
           </div>
